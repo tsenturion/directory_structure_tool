@@ -7,7 +7,7 @@ import zipfile
 from unittest.mock import patch
 
 from directory_structure_tool import copy_text_to_clipboard, generate_report_text
-from directory_structure_tool.archives import normalize_archive_member_parts
+from directory_structure_tool.archives import extract_zip_to_dir, normalize_archive_member_parts
 from directory_structure_tool.cli import write_report
 from directory_structure_tool.paths import is_subpath, sanitize_text_for_report
 from directory_structure_tool.repositories import (
@@ -57,6 +57,25 @@ class ArchivePathTests(unittest.TestCase):
             normalize_archive_member_parts("root\\folder/file.txt"),
             ["root", "folder", "file.txt"],
         )
+
+    def test_extract_zip_skips_long_path_inside_ignored_directory(self):
+        with tempfile.TemporaryDirectory() as root:
+            archive_path = os.path.join(root, "work.zip")
+            long_dependency_path = "/".join(["dependency"] * 30)
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(
+                    f"project/.venv/lib/{long_dependency_path}/cached.pyc",
+                    b"cache",
+                )
+                archive.writestr("project/src/main.py", "print('ok')\n")
+
+            target_dir = os.path.join(root, "extracted")
+            os.makedirs(target_dir)
+            extract_zip_to_dir(archive_path, target_dir)
+
+            self.assertFalse(os.path.exists(os.path.join(target_dir, "project", ".venv")))
+            with open(os.path.join(target_dir, "project", "src", "main.py"), encoding="utf-8") as file:
+                self.assertEqual(file.read(), "print('ok')\n")
 
 
 class ReportTests(unittest.TestCase):

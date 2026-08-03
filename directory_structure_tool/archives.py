@@ -4,7 +4,7 @@ import time
 import zipfile
 from datetime import datetime
 
-from .config import ARCHIVE_EXTENSIONS, DOWNLOADS_DIR
+from .config import ARCHIVE_EXTENSIONS, DOWNLOADS_DIR, IGNORED_DIRS
 from .paths import format_elapsed_ago, is_subpath
 from .state import get_cached_archive_result, remember_archive_result
 from .subprocess_utils import run_hidden
@@ -90,6 +90,12 @@ def normalize_archive_member_parts(name):
     return parts
 
 
+def archive_path_is_ignored(parts):
+    """Проверяет, находится ли элемент архива внутри исключенного каталога."""
+    ignored_names = {name.casefold() for name in IGNORED_DIRS}
+    return any(part.casefold() in ignored_names for part in parts)
+
+
 def extract_zip_to_dir(archive_path, target_dir):
     """Безопасно распаковывает zip в указанную папку."""
     target_abs = os.path.abspath(target_dir)
@@ -97,6 +103,8 @@ def extract_zip_to_dir(archive_path, target_dir):
         for member in archive.infolist():
             parts = normalize_archive_member_parts(member.filename)
             if not parts:
+                continue
+            if archive_path_is_ignored(parts):
                 continue
 
             target_path = os.path.abspath(os.path.join(target_abs, *parts))
@@ -133,7 +141,7 @@ def list_zip_member_parts(archive_path):
     with zipfile.ZipFile(archive_path) as archive:
         for member in archive.infolist():
             parts = normalize_archive_member_parts(member.filename)
-            if parts:
+            if parts and not archive_path_is_ignored(parts):
                 members.append((parts, member.is_dir()))
     return members
 
@@ -154,7 +162,7 @@ def list_7z_member_parts(archive_path):
         for member in archive.list():
             filename = getattr(member, "filename", "")
             parts = normalize_archive_member_parts(filename)
-            if parts:
+            if parts and not archive_path_is_ignored(parts):
                 members.append((parts, bool(getattr(member, "is_directory", False))))
     return members
 
@@ -171,6 +179,8 @@ def extract_7z_to_dir(archive_path, target_dir):
             if parts is None:
                 raise RuntimeError(f"Небезопасный путь внутри архива: {filename}")
             if not parts:
+                continue
+            if archive_path_is_ignored(parts):
                 continue
 
             target_path = os.path.abspath(os.path.join(target_abs, *parts))
@@ -309,7 +319,7 @@ def list_rar_member_parts(archive_path):
     members = []
     for line in result.stdout.splitlines():
         parts = normalize_archive_member_parts(line)
-        if parts:
+        if parts and not archive_path_is_ignored(parts):
             members.append((parts, False))
     return members
 
