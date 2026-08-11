@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 from .config import STATE_FILE
 
@@ -22,9 +23,13 @@ def save_state(state, state_file=STATE_FILE):
         json.dump(state, state_file_obj, ensure_ascii=False, indent=2)
 
 
-def archive_cache_key(archive_path):
-    """Ключ архива для состояния, независимый от регистра пути Windows."""
-    return os.path.abspath(archive_path).casefold()
+def archive_cache_key(archive_path, platform_name=None):
+    """Возвращает ключ архива с учетом регистрозависимости файловой системы."""
+    resolved_path = os.path.abspath(archive_path)
+    platform_name = sys.platform if platform_name is None else platform_name
+    if platform_name.startswith("win"):
+        return resolved_path.casefold()
+    return resolved_path
 
 
 def get_archive_signature(archive_path):

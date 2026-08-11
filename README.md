@@ -2,13 +2,13 @@
 
 Утилита для генерации текстового отчета по структуре папки, архива или git-репозитория.
 
-```bat
+```bash
 python directory_structure.py
 ```
 
 или:
 
-```bat
+```bash
 python -m directory_structure_tool
 ```
 
@@ -16,7 +16,17 @@ python -m directory_structure_tool
 Для приватных репозиториев используйте уже настроенные git credentials или URL с токеном.
 
 Поддерживаемые архивы: `.zip`, `.rar`, `.7z`.
-Для `.rar` нужен установленный UnRAR/WinRAR, для `.7z` нужен Python-пакет `py7zr`.
+Для `.rar` нужен установленный UnRAR/RAR/WinRAR, для `.7z` нужен Python-пакет `py7zr`.
+
+Утилита работает в Windows и Linux. В Linux системная папка загрузок определяется через `~/.config/user-dirs.dirs`, а при отсутствии настройки используется `~/Downloads`. Путь можно переопределить переменной `DIRECTORY_STRUCTURE_DOWNLOADS_DIR`.
+
+Для копирования отчета в буфер обмена Linux используется первый найденный инструмент: `wl-copy` (Wayland), `xclip` или `xsel` (X11). Отсутствие этих инструментов не мешает созданию файла отчета.
+
+Установка зависимостей:
+
+```bash
+python -m pip install -r requirements.txt
+```
 
 ## Структура
 
@@ -26,6 +36,6 @@ python -m directory_structure_tool
 
 ## Проверка
 
-```bat
+```bash
 python -m unittest discover
 ```

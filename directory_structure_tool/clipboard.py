@@ -1,6 +1,40 @@
 import os
+import shutil
+import sys
 
 from .subprocess_utils import run_hidden
+
+
+def _clipboard_commands():
+    if os.name == "nt":
+        return [["clip"]]
+    if sys.platform == "darwin":
+        return [["pbcopy"]]
+    return [
+        ["wl-copy"],
+        ["xclip", "-selection", "clipboard"],
+        ["xsel", "--clipboard", "--input"],
+    ]
+
+
+def _copy_with_system_command(text):
+    for command in _clipboard_commands():
+        executable = shutil.which(command[0])
+        if not executable:
+            continue
+        try:
+            run_hidden(
+                [executable, *command[1:]],
+                input=text,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=True,
+            )
+            return True
+        except Exception:
+            continue
+    return False
 
 
 def copy_text_to_clipboard(text):
@@ -70,15 +104,4 @@ def copy_text_to_clipboard(text):
     except Exception:
         pass
 
-    try:
-        run_hidden(
-            ["clip"],
-            input=text,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=True
-        )
-        return True
-    except Exception:
-        return False
+    return _copy_with_system_command(text)

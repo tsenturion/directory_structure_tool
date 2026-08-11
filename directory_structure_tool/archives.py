@@ -227,7 +227,7 @@ def get_winrar_registry_paths():
 
 
 def add_rar_candidates(candidates, path):
-    """Добавляет exe-файлы WinRAR из папки или рядом с найденным exe."""
+    """Добавляет исполняемые файлы WinRAR из папки или рядом с найденным файлом."""
     if not path:
         return
 
@@ -243,24 +243,35 @@ def find_rar_extractor():
     """Находит консольный распаковщик rar, предпочитая UnRAR."""
     candidates = []
 
-    for exe_name in ("UnRAR.exe", "unrar.exe", "Rar.exe", "rar.exe", "WinRAR.exe", "winrar.exe"):
+    executable_names = (
+        "unrar",
+        "rar",
+        "UnRAR.exe",
+        "unrar.exe",
+        "Rar.exe",
+        "rar.exe",
+        "WinRAR.exe",
+        "winrar.exe",
+    )
+    for exe_name in executable_names:
         found = shutil.which(exe_name)
         if found:
             candidates.append(found)
 
-    for registry_path in get_winrar_registry_paths():
-        add_rar_candidates(candidates, registry_path)
+    if os.name == "nt":
+        for registry_path in get_winrar_registry_paths():
+            add_rar_candidates(candidates, registry_path)
 
-    for common_dir in (
-        r"C:\Program Files\WinRAR",
-        r"C:\Program Files (x86)\WinRAR",
-    ):
-        add_rar_candidates(candidates, common_dir)
+        for common_dir in (
+            r"C:\Program Files\WinRAR",
+            r"C:\Program Files (x86)\WinRAR",
+        ):
+            add_rar_candidates(candidates, common_dir)
 
     seen = set()
     for candidate in candidates:
         candidate = os.path.abspath(candidate)
-        key = candidate.casefold()
+        key = os.path.normcase(candidate)
         if key in seen:
             continue
         seen.add(key)
@@ -274,7 +285,7 @@ def extract_rar_to_dir(archive_path, target_dir):
     """Распаковывает rar через UnRAR/WinRAR."""
     extractor = find_rar_extractor()
     if not extractor:
-        raise RuntimeError("Для .rar не найден UnRAR.exe или WinRAR.exe.")
+        raise RuntimeError("Для .rar не найден консольный UnRAR, RAR или WinRAR.")
 
     exe_name = os.path.basename(extractor).casefold()
     command = [extractor, "x", "-o+", "-y"]
