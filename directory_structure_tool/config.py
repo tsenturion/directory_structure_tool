@@ -58,6 +58,7 @@ IGNORED_DIRS = {
 IGNORED_FILE_EXTENSIONS = {'.user'}
 IGNORED_FILES = {
     'package-lock.json',
+    'uv.lock',
     '.DS_Store',
     '.directory_structure_state.json',
     '00-network-check.yaml',

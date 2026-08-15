@@ -85,6 +85,8 @@ class ReportTests(unittest.TestCase):
             os.mkdir(os.path.join(root, "src"))
             with open(os.path.join(root, "package-lock.json"), "w", encoding="utf-8") as file:
                 file.write("{}")
+            with open(os.path.join(root, "uv.lock"), "w", encoding="utf-8") as file:
+                file.write("version = 1\n")
             with open(os.path.join(root, "src", "main.py"), "w", encoding="utf-8") as file:
                 file.write("print('ok')\n")
 
@@ -96,6 +98,7 @@ class ReportTests(unittest.TestCase):
             self.assertIn("- main.py", report)
             self.assertNotIn(".git", report)
             self.assertNotIn("package-lock.json", report)
+            self.assertNotIn("uv.lock", report)
 
     def test_save_directory_structure_respects_gitignore(self):
         with tempfile.TemporaryDirectory() as root:
