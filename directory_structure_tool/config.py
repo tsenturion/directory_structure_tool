@@ -53,6 +53,9 @@ IGNORED_DIRS = {
     'data',
     #'playbooks',
     'mlruns',
+    'artifacts',
+    '.ruff_cache',
+    '.hypothesis'
 }
 
 IGNORED_FILE_EXTENSIONS = {'.user'}
