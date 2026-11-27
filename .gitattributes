@@ -1,0 +1,4 @@
+/android/work-report/src/test/resources/fixtures/*.txt text eol=lf
+/android/work-report/src/test/resources/fixtures/tree/**/*.bin binary
+/android/work-report/src/test/resources/fixtures/tree/notes/cp1251.txt binary
+/android/work-report/src/test/resources/fixtures/tree/Вводные/bom.txt binary

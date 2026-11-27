@@ -1,0 +1,5 @@
+!keep.tmp
+secret.*
+!secret.txt
+!direct.txt
+!dropme/open.txt

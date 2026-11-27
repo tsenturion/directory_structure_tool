@@ -1,0 +1,8 @@
+*.tmp
+/cache/
+**/generated/*.txt
+\#draft.txt
+notes/[ab]?.secret
+!notes/a1.secret
+/notes/direct.txt
+dropme/

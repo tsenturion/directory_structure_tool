@@ -6,7 +6,7 @@ import java.io.InputStreamReader
 /** Формирует отчёт об одном текстовом файле UTF-8. Поток закрывает вызывающая сторона. */
 fun generateSingleFileReport(fileName: String, source: InputStream): String {
     require(fileName.none { it == '/' || it == '\\' || it == '\n' || it == '\r' })
-    val name = fileName.sanitized()
+    val name = fileName.sanitizeReportText()
     require(name.isNotBlank() && name != "." && name != "..")
 
     val reader = InputStreamReader(source, Charsets.UTF_8.newDecoder()).buffered()
@@ -15,13 +15,6 @@ fun generateSingleFileReport(fileName: String, source: InputStream): String {
 
     return buildString {
         appendLine("- $name")
-        appendLine("    [Содержимое файла: $name]")
-        while (true) {
-            val line = reader.readLine() ?: break
-            append("    ")
-            appendLine(line.trimEnd { it.isWhitespace() || it == '\u0085' }.sanitized())
-        }
+        appendFileContent(name, "    ", reader)
     }
 }
-
-private fun String.sanitized(): String = filter { it == '\t' || it in ' '..'~' || it >= '\u00a0' }

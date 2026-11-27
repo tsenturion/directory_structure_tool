@@ -1,0 +1,55 @@
+[Папка] Alpha/
+    - main.go
+        [Содержимое файла: main.go]
+        package main
+[Папка] notes/
+    [Папка] cache/
+        - readme.md
+            [Содержимое файла: readme.md]
+            Правило cache относится к корню.
+    [Папка] generated/
+        - keep.md
+            [Содержимое файла: keep.md]
+            Папка остаётся в отчёте.
+    - .gitignore
+        [Содержимое файла: .gitignore]
+        !keep.tmp
+        secret.*
+        !secret.txt
+        !direct.txt
+        !dropme/open.txt
+    - a1.secret
+        [Содержимое файла: a1.secret]
+        Исключение для диапазона
+    - cp1251.txt
+        [Содержимое файла: cp1251.txt]
+        Привет, мир!
+        Это CP1251.
+    - direct.txt
+        [Содержимое файла: direct.txt]
+        Вложенное правило переопределяет корневое.
+    - keep.tmp
+        [Содержимое файла: keep.tmp]
+        Явно возвращённый файл
+    - secret.txt
+        [Содержимое файла: secret.txt]
+        Явно возвращённый файл secret.txt
+[Папка] Вводные/
+    - bom.txt
+        [Содержимое файла: bom.txt]
+        Начало с меткой UTF-8.
+        Вторая строка.
+- .gitignore
+    [Содержимое файла: .gitignore]
+    *.tmp
+    /cache/
+    **/generated/*.txt
+    \#draft.txt
+    notes/[ab]?.secret
+    !notes/a1.secret
+    /notes/direct.txt
+    dropme/
+- .user
+    [Содержимое файла: .user]
+    Имя без расширения
+- data.bin
