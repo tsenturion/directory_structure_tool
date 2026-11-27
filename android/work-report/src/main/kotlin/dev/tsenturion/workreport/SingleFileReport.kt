@@ -15,6 +15,6 @@ fun generateSingleFileReport(fileName: String, source: InputStream): String {
 
     return buildString {
         appendLine("- $name")
-        appendFileContent(name, "    ", reader)
+        writeFileContent(name, "    ", reader) { indent, line -> append(indent).appendLine(line) }
     }
 }

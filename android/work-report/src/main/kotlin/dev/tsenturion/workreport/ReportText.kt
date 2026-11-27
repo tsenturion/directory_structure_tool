@@ -8,6 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 private const val BINARY_SAMPLE_SIZE = 4096
+internal typealias ReportLine = (indent: String, text: String) -> Unit
 
 internal fun String.sanitizeReportText(): String = filter {
     it in "\t\n\r" || it in ' '..'~' || it >= '\u00a0'
@@ -15,10 +16,10 @@ internal fun String.sanitizeReportText(): String = filter {
 
 internal fun Char.isReportWhitespace(): Boolean = isWhitespace() || this == '\u0085'
 
-internal fun StringBuilder.appendFileContent(name: String, indent: String, reader: BufferedReader) {
-    append(indent).appendLine("[Содержимое файла: $name]")
+internal fun writeFileContent(name: String, indent: String, reader: BufferedReader, writeLine: ReportLine) {
+    writeLine(indent, "[Содержимое файла: $name]")
     reader.lineSequence().forEach { line ->
-        append(indent).appendLine(line.trimEnd(Char::isReportWhitespace).sanitizeReportText())
+        writeLine(indent, line.trimEnd(Char::isReportWhitespace).sanitizeReportText())
     }
 }
 

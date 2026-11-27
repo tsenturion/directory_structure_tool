@@ -6,10 +6,11 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 internal class IgnoreScope private constructor(private val base: Path, private val rules: List<IgnoreRule>) {
-    fun excludes(path: Path, isDirectory: Boolean): Boolean? {
+    fun excludes(path: Path, isDirectory: Boolean, checkProgress: () -> Unit): Boolean? {
         val relative = base.relativize(path).map(Path::toString)
         var directoryMatch: Boolean? = null
         for (rule in rules.asReversed()) {
+            checkProgress()
             when (rule.matches(relative, isDirectory)) {
                 Match.FILE -> return rule.excludes
                 Match.DIRECTORY -> if (directoryMatch == null) directoryMatch = rule.excludes
@@ -20,7 +21,7 @@ internal class IgnoreScope private constructor(private val base: Path, private v
     }
 
     companion object {
-        fun load(base: Path): IgnoreScope? {
+        fun load(base: Path, checkProgress: () -> Unit): IgnoreScope? {
             val file = base.resolve(".gitignore")
             if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
             val text = try {
@@ -28,7 +29,10 @@ internal class IgnoreScope private constructor(private val base: Path, private v
             } catch (_: IOException) {
                 return null
             }
-            val rules = text.lineSequence().mapNotNull(IgnoreRule::parse).toList()
+            val rules = text.lineSequence().mapNotNull { line ->
+                checkProgress()
+                IgnoreRule.parse(line)
+            }.toList()
             return if (rules.isEmpty()) null else IgnoreScope(base, rules)
         }
     }

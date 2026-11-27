@@ -9,7 +9,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.Locale
 
-private val ignoredDirs = setOf(
+internal val ignoredDirs = setOf(
     ".git", "bin", "__pycache__", ".idea", ".pytest_cache", ".venv", "node_modules", "l", "obj",
     "dist", "rag_data_prep.egg-info", "data", "mlruns", "artifacts", ".ruff_cache", ".hypothesis",
 )
@@ -19,78 +19,92 @@ private val ignoredFiles = setOf(
 )
 
 /** Строит отчёт по локальному каталогу в порядке и формате настольной утилиты. */
-fun generateDirectoryReport(root: Path): String {
-    val directory = root.toAbsolutePath().normalize()
-    require(!Files.isSymbolicLink(directory)) { "Для отчёта нужен обычный каталог" }
-    val gitRoot = generateSequence(directory) { it.parent }
-        .firstOrNull { Files.exists(it.resolve(".git"), NOFOLLOW_LINKS) } ?: directory
-    val parentScopes = generateSequence(directory.parent) { it.parent }
-        .takeWhile { directory != gitRoot && it.startsWith(gitRoot) }.toList().asReversed()
-        .mapNotNull(IgnoreScope::load)
-    return buildString { appendDirectory(directory, "", parentScopes) }
+fun generateDirectoryReport(root: Path): String = buildString {
+    writeDirectoryReport(root, checkProgress = {}) { indent, line -> append(indent).appendLine(line) }
 }
 
-private fun StringBuilder.appendDirectory(directory: Path, indent: String, inherited: List<IgnoreScope>) {
-    val scopes = IgnoreScope.load(directory)?.let { inherited + it } ?: inherited
+internal fun writeDirectoryReport(
+    root: Path, checkProgress: () -> Unit, inheritParentRules: Boolean = true, writeLine: ReportLine,
+) {
+    val directory = root.toAbsolutePath().normalize()
+    require(!Files.isSymbolicLink(directory)) { "Для отчёта нужен обычный каталог" }
+    val gitRoot = if (inheritParentRules) generateSequence(directory) { it.parent }
+        .firstOrNull { Files.exists(it.resolve(".git"), NOFOLLOW_LINKS) } ?: directory else directory
+    val parentScopes = generateSequence(directory.parent) { it.parent }
+        .takeWhile { directory != gitRoot && it.startsWith(gitRoot) }.toList().asReversed()
+        .mapNotNull { IgnoreScope.load(it, checkProgress) }
+    writeDirectory(directory, "", parentScopes, checkProgress, writeLine)
+}
+
+private fun writeDirectory(
+    directory: Path, indent: String, inherited: List<IgnoreScope>, checkProgress: () -> Unit, writeLine: ReportLine,
+) {
+    checkProgress()
+    val scopes = IgnoreScope.load(directory, checkProgress)?.let { inherited + it } ?: inherited
     val folders = mutableListOf<Path>()
     val files = mutableListOf<Path>()
     try {
         Files.newDirectoryStream(directory).use { entries ->
             for (path in entries) {
+                checkProgress()
                 val name = path.fileName.toString()
                 if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
-                    if (name !in ignoredDirs && !scopes.excludes(path, isDirectory = true)) folders.add(path)
+                    if (name !in ignoredDirs && !scopes.excludes(path, true, checkProgress)) folders.add(path)
                 } else if (Files.isRegularFile(path, NOFOLLOW_LINKS)) {
-                    if (!ignoresFile(name) && !scopes.excludes(path, isDirectory = false)) files.add(path)
+                    if (!ignoresFile(name) && !scopes.excludes(path, false, checkProgress)) files.add(path)
                 }
             }
         }
     } catch (_: NoSuchFileException) {
-        append(indent).appendLine("[Папка не найдена]: $directory")
+        writeLine(indent, "[Папка не найдена]: $directory")
         return
     } catch (_: AccessDeniedException) {
-        append(indent).appendLine("[Ошибка доступа]: $directory")
+        writeLine(indent, "[Ошибка доступа]: $directory")
         return
     }
 
     val childIndent = "$indent    "
     for (path in folders.sortedForReport()) {
         val name = path.fileName.toString().sanitizeReportText()
-        append(indent).appendLine("[Папка] $name/")
-        appendDirectory(path, childIndent, scopes)
+        writeLine(indent, "[Папка] $name/")
+        writeDirectory(path, childIndent, scopes, checkProgress, writeLine)
     }
     for (path in files.sortedForReport()) {
         val name = path.fileName.toString()
-        append(indent).appendLine("- ${name.sanitizeReportText()}")
+        checkProgress()
+        val displayName = name.sanitizeReportText()
+        writeLine(indent, "- $displayName")
         if (!name.startsWith("._") && path.none { it.toString() == "__MACOSX" }) {
-            appendTreeFile(path, name.sanitizeReportText(), childIndent)
+            writeTreeFile(path, displayName, childIndent, checkProgress, writeLine)
         }
     }
 }
 
-private fun StringBuilder.appendTreeFile(path: Path, name: String, indent: String) {
-    try {
-        val text = readTreeFile(path) ?: return
-        text.reader().buffered().use { appendFileContent(name, indent, it) }
+private fun writeTreeFile(path: Path, name: String, indent: String, checkProgress: () -> Unit, writeLine: ReportLine) {
+    val text = try {
+        readTreeFile(path) ?: return
     } catch (error: IOException) {
         val description = if (error is CharacterCodingException) "не удалось декодировать текст" else "файл недоступен"
-        append(indent).appendLine("[Содержимое файла: $name]")
-        append(indent).appendLine("[Ошибка чтения файла: $description]")
+        writeLine(indent, "[Содержимое файла: $name]")
+        writeLine(indent, "[Ошибка чтения файла: $description]")
+        return
     }
+    checkProgress()
+    text.reader().buffered().use { writeFileContent(name, indent, it, writeLine) }
 }
 
 private fun ignoresFile(name: String): Boolean = name in ignoredFiles ||
     name.endsWith(".user") && name.dropLast(5).any { it != '.' }
 
-private fun List<IgnoreScope>.excludes(path: Path, isDirectory: Boolean): Boolean =
-    asReversed().firstNotNullOfOrNull { it.excludes(path, isDirectory) } ?: false
+private fun List<IgnoreScope>.excludes(path: Path, isDirectory: Boolean, checkProgress: () -> Unit): Boolean =
+    asReversed().firstNotNullOfOrNull { it.excludes(path, isDirectory, checkProgress) } ?: false
 
-private fun List<Path>.sortedForReport(): List<Path> = map { it to it.fileName.toString().foldName() }
+private fun List<Path>.sortedForReport(): List<Path> = map { it to it.fileName.toString().foldReportName() }
     .sortedWith { left, right -> compareCodePoints(left.second, right.second) }
     .map { it.first }
 
-private fun String.foldName(): String = buildString {
-    this@foldName.codePoints().forEachOrdered { code ->
+internal fun String.foldReportName(): String = buildString {
+    this@foldReportName.codePoints().forEachOrdered { code ->
         // Python casefold приводит чероки к верхнему регистру и сохраняет турецкую ı.
         when (code) {
             0x131, in 0x13a0..0x13f5 -> appendCodePoint(code)
