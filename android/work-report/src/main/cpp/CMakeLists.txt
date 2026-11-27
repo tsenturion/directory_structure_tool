@@ -42,8 +42,8 @@ target_include_directories(neto_archive PRIVATE "${xz_SOURCE_DIR}/src/liblzma/ap
 target_link_libraries(neto_archive PRIVATE archive_static liblzma)
 target_link_options(neto_archive PRIVATE "-Wl,--wrap=lzma_raw_decoder")
 
-set(BUILD_TESTS OFF)
-set(BUILD_CLI OFF)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_CLI OFF CACHE BOOL "" FORCE)
 set(USE_HTTPS OFF CACHE STRING "" FORCE)
 set(USE_SSH OFF CACHE STRING "" FORCE)
 set(USE_NTLMCLIENT OFF)
