@@ -12,7 +12,6 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.util.concurrent.TimeUnit
 import java.util.zip.CRC32
-import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipFile
 
@@ -30,6 +29,16 @@ data class ZipReportLimits(
 
 enum class ZipReportFailure {
     INVALID_ARCHIVE, UNSAFE_PATH, ARCHIVE_SIZE, EXPANDED_SIZE, ENTRY_COUNT, REPORT_SIZE, DURATION, ENTRY_STRUCTURE, WORKSPACE_BUSY,
+    PASSWORD_REQUIRED, UNSUPPORTED_FORMAT, DECODER_UNAVAILABLE,
+}
+
+enum class WorkArchiveFormat(val extension: String) {
+    ZIP("zip"), RAR("rar"), SEVEN_ZIP("7z");
+
+    companion object {
+        fun fromExtension(extension: String): WorkArchiveFormat? =
+            entries.firstOrNull { it.extension.equals(extension, ignoreCase = true) }
+    }
 }
 
 class ZipReportException(val failure: ZipReportFailure, cause: Throwable? = null) : IOException(cause)
@@ -56,8 +65,8 @@ internal class ZipBudget(val limits: ZipReportLimits, private val checkCancellat
     }
 }
 
-internal fun generateZipReport(source: InputStream, operation: Path, budget: ZipBudget): String {
-    val archivePath = operation.resolve("source.zip")
+internal fun generateArchiveReport(source: InputStream, format: WorkArchiveFormat, operation: Path, budget: ZipBudget): String {
+    val archivePath = operation.resolve("source.${format.extension}")
     var compressed = 0L
     Files.newOutputStream(archivePath, CREATE_NEW, WRITE).use { target ->
         source.readChunks(budget) { buffer, count ->
@@ -67,7 +76,15 @@ internal fun generateZipReport(source: InputStream, operation: Path, budget: Zip
         }
     }
     val extracted = Files.createDirectory(operation.resolve("extracted"))
-    extractArchive(archivePath, extracted, budget)
+    val extraction = ArchiveExtraction(extracted, budget)
+    try {
+        when (format) {
+            WorkArchiveFormat.ZIP -> extractZip(archivePath, extraction, budget)
+            WorkArchiveFormat.RAR, WorkArchiveFormat.SEVEN_ZIP -> extractNativeArchive(archivePath, format, extraction, budget)
+        }
+    } catch (error: FileAlreadyExistsException) {
+        throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE, error)
+    }
     val root = Files.newDirectoryStream(extracted).use { files ->
         val entries = files.iterator()
         val first = if (entries.hasNext()) entries.next() else null
@@ -88,45 +105,75 @@ internal fun generateZipReport(source: InputStream, operation: Path, budget: Zip
     }
 }
 
-private fun extractArchive(archivePath: Path, root: Path, budget: ZipBudget) {
+private fun extractZip(archivePath: Path, extraction: ArchiveExtraction, budget: ZipBudget) {
     try {
         // Для имён с флагом UTF-8 ZipFile использует UTF-8, остальные читает как CP437.
         ZipFile(archivePath.toFile(), Charset.forName("IBM437")).use { archive ->
             if (archive.size() > budget.limits.maxEntries) throw ZipReportException(ZipReportFailure.ENTRY_COUNT)
-            val outputEntries = mutableSetOf<Path>()
             for (entry in archive.entries()) {
                 budget.check()
-                val parts = normalizedParts(entry.name)
-                if (parts.isEmpty() || parts.any { it.foldReportName() in ignoredDirs }) continue
-                if (entry.name.length > MAX_NAME_LENGTH || parts.size > MAX_ENTRY_DEPTH) {
-                    throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
+                val path = extraction.filePath(entry.name, entry.isDirectory || entry.name.endsWith('\\')) ?: continue
+                val checksum = CRC32()
+                val inputStream = archive.getInputStream(entry) ?: throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE)
+                inputStream.use { input ->
+                    extraction.writeFile(path, entry.size, input) { buffer, count ->
+                        checksum.update(buffer, 0, count)
+                    }
                 }
-                val path = try {
-                    parts.fold(root, Path::resolve).normalize()
-                } catch (error: InvalidPathException) {
-                    throw ZipReportException(ZipReportFailure.UNSAFE_PATH, error)
-                }
-                if (path == root || !path.startsWith(root)) throw ZipReportException(ZipReportFailure.UNSAFE_PATH)
-                // Учитываем папки, созданные по пути к файлу без отдельных записей в ZIP.
-                var output = path
-                while (output != root && outputEntries.add(output)) {
-                    if (outputEntries.size > budget.limits.maxEntries) throw ZipReportException(ZipReportFailure.ENTRY_COUNT)
-                    output = output.parent
-                }
-                if (entry.isDirectory || entry.name.endsWith('\\')) {
-                    Files.createDirectories(path)
-                } else {
-                    Files.createDirectories(path.parent)
-                    extractFile(archive, entry, path, budget)
-                }
+                if (checksum.value != entry.crc) throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE)
             }
         }
     } catch (error: ZipException) {
         throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE, error)
     } catch (error: EOFException) {
         throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE, error)
-    } catch (error: FileAlreadyExistsException) {
-        throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE, error)
+    }
+}
+
+internal class ArchiveExtraction(private val root: Path, private val budget: ZipBudget) {
+    private val outputEntries = mutableSetOf<Path>()
+
+    fun filePath(name: String, directory: Boolean): Path? {
+        if (name.length > MAX_NAME_LENGTH) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
+        val parts = normalizedParts(name)
+        if (parts.size > MAX_ENTRY_DEPTH) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
+        if (parts.isEmpty() || parts.any { it.foldReportName() in ignoredDirs }) return null
+        val path = try {
+            parts.fold(root, Path::resolve).normalize()
+        } catch (error: InvalidPathException) {
+            throw ZipReportException(ZipReportFailure.UNSAFE_PATH, error)
+        }
+        if (path == root || !path.startsWith(root)) throw ZipReportException(ZipReportFailure.UNSAFE_PATH)
+        // Учитываем папки, созданные по пути к файлу без отдельных записей в архиве.
+        var output = path
+        while (output != root && outputEntries.add(output)) {
+            if (outputEntries.size > budget.limits.maxEntries) throw ZipReportException(ZipReportFailure.ENTRY_COUNT)
+            output = output.parent
+        }
+        if (directory) {
+            Files.createDirectories(path)
+            return null
+        }
+        Files.createDirectories(path.parent)
+        return path
+    }
+
+    fun writeFile(path: Path?, declaredSize: Long, input: InputStream, onChunk: (ByteArray, Int) -> Unit = { _, _ -> }) {
+        if (declaredSize > budget.remainingExpanded) throw ZipReportException(ZipReportFailure.EXPANDED_SIZE)
+        val isIgnoreFile = path?.fileName?.toString()?.equals(".gitignore", ignoreCase = true) == true
+        if (isIgnoreFile && declaredSize > MAX_IGNORE_BYTES) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
+        var size = 0L
+        val output = path?.let { Files.newOutputStream(it, CREATE_NEW, WRITE) }
+        output.use { target ->
+            input.readChunks(budget) { buffer, count ->
+                budget.expand(count)
+                size += count
+                if (isIgnoreFile && size > MAX_IGNORE_BYTES) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
+                onChunk(buffer, count)
+                target?.write(buffer, 0, count)
+            }
+        }
+        if (declaredSize >= 0 && size != declaredSize) throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE)
     }
 }
 
@@ -138,27 +185,6 @@ private fun normalizedParts(name: String): List<String> {
     val parts = portable.split('/').filter { it.isNotEmpty() && it != "." }
     if (".." in parts) throw ZipReportException(ZipReportFailure.UNSAFE_PATH)
     return parts
-}
-
-private fun extractFile(archive: ZipFile, entry: ZipEntry, path: Path, budget: ZipBudget) {
-    if (entry.size > budget.remainingExpanded) throw ZipReportException(ZipReportFailure.EXPANDED_SIZE)
-    val isIgnoreFile = path.fileName.toString().equals(".gitignore", ignoreCase = true)
-    if (isIgnoreFile && entry.size > MAX_IGNORE_BYTES) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
-    val checksum = CRC32()
-    var size = 0L
-    val inputStream = archive.getInputStream(entry) ?: throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE)
-    inputStream.use { input ->
-        Files.newOutputStream(path, CREATE_NEW, WRITE).use { target ->
-            input.readChunks(budget) { buffer, count ->
-                budget.expand(count)
-                size += count
-                if (isIgnoreFile && size > MAX_IGNORE_BYTES) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
-                checksum.update(buffer, 0, count)
-                target.write(buffer, 0, count)
-            }
-        }
-    }
-    if (size != entry.size || checksum.value != entry.crc) throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE)
 }
 
 private inline fun InputStream.readChunks(budget: ZipBudget, consume: (ByteArray, Int) -> Unit) {

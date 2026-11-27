@@ -21,9 +21,16 @@ class ZipReportWorkspace(directory: Path) {
     /** Удаляет рабочие каталоги, оставленные прерванным процессом. */
     fun recover(): Int = withLock { removeInterrupted() }
 
-    /** Формирует отчёт по ZIP; входной поток закрывает вызывающая сторона. */
+    /** Формирует отчёт по архиву. Входной поток закрывает вызывающая сторона. */
     fun generate(
         source: InputStream,
+        limits: ZipReportLimits = ZipReportLimits(),
+        checkCancellation: () -> Unit = {},
+    ): String = generate(source, WorkArchiveFormat.ZIP, limits, checkCancellation)
+
+    fun generate(
+        source: InputStream,
+        format: WorkArchiveFormat,
         limits: ZipReportLimits = ZipReportLimits(),
         checkCancellation: () -> Unit = {},
     ): String {
@@ -32,7 +39,7 @@ class ZipReportWorkspace(directory: Path) {
             removeInterrupted()
             budget.check()
             OperationDirectory(Files.createTempDirectory(directory, OPERATION_PREFIX)).use { operation ->
-                generateZipReport(source, operation.path, budget)
+                generateArchiveReport(source, format, operation.path, budget)
             }
         }
     }
@@ -52,7 +59,7 @@ class ZipReportWorkspace(directory: Path) {
 
     private fun <T> withLock(action: () -> T): T {
         Files.createDirectories(directory)
-        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw IOException("Недоступен рабочий каталог ZIP")
+        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw IOException("Недоступен рабочий каталог архивов")
         FileChannel.open(directory.resolve("workspace.lock"), CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
             val lock = try {
                 channel.tryLock()
