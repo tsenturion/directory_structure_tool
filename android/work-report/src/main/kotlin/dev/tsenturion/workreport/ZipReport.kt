@@ -90,7 +90,11 @@ internal fun generateArchiveReport(source: InputStream, format: WorkArchiveForma
         val first = if (entries.hasNext()) entries.next() else null
         if (first != null && Files.isDirectory(first) && !entries.hasNext()) first else extracted
     }
-    return buildString {
+    return generateBoundedDirectoryReport(root, budget)
+}
+
+internal fun generateBoundedDirectoryReport(root: Path, budget: ZipBudget): String =
+    buildString {
         var remaining = budget.limits.maxReportBytes
         writeDirectoryReport(root, budget::check, inheritParentRules = false) { indent, line ->
             budget.check()
@@ -103,7 +107,6 @@ internal fun generateArchiveReport(source: InputStream, format: WorkArchiveForma
         }
         budget.check()
     }
-}
 
 private fun extractZip(archivePath: Path, extraction: ArchiveExtraction, budget: ZipBudget) {
     try {
@@ -133,7 +136,7 @@ private fun extractZip(archivePath: Path, extraction: ArchiveExtraction, budget:
 internal class ArchiveExtraction(private val root: Path, private val budget: ZipBudget) {
     private val outputEntries = mutableSetOf<Path>()
 
-    fun filePath(name: String, directory: Boolean): Path? {
+    fun preparePath(name: String, directory: Boolean): Path? {
         if (name.length > MAX_NAME_LENGTH) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
         val parts = normalizedParts(name)
         if (parts.size > MAX_ENTRY_DEPTH) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
@@ -152,16 +155,23 @@ internal class ArchiveExtraction(private val root: Path, private val budget: Zip
         }
         if (directory) {
             Files.createDirectories(path)
-            return null
+        } else {
+            Files.createDirectories(path.parent)
         }
-        Files.createDirectories(path.parent)
         return path
     }
 
-    fun writeFile(path: Path?, declaredSize: Long, input: InputStream, onChunk: (ByteArray, Int) -> Unit = { _, _ -> }) {
+    fun filePath(name: String, directory: Boolean): Path? =
+        preparePath(name, directory).takeUnless { directory }
+
+    fun checkFileSize(path: Path?, declaredSize: Long) {
         if (declaredSize > budget.remainingExpanded) throw ZipReportException(ZipReportFailure.EXPANDED_SIZE)
-        val isIgnoreFile = path?.fileName?.toString()?.equals(".gitignore", ignoreCase = true) == true
-        if (isIgnoreFile && declaredSize > MAX_IGNORE_BYTES) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
+        if (path.isIgnoreFile() && declaredSize > MAX_IGNORE_BYTES) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
+    }
+
+    fun writeFile(path: Path?, declaredSize: Long, input: InputStream, onChunk: (ByteArray, Int) -> Unit = { _, _ -> }) {
+        checkFileSize(path, declaredSize)
+        val isIgnoreFile = path.isIgnoreFile()
         var size = 0L
         val output = path?.let { Files.newOutputStream(it, CREATE_NEW, WRITE) }
         output.use { target ->
@@ -175,6 +185,8 @@ internal class ArchiveExtraction(private val root: Path, private val budget: Zip
         }
         if (declaredSize >= 0 && size != declaredSize) throw ZipReportException(ZipReportFailure.INVALID_ARCHIVE)
     }
+
+    private fun Path?.isIgnoreFile(): Boolean = this?.fileName?.toString()?.equals(".gitignore", ignoreCase = true) == true
 }
 
 private fun normalizedParts(name: String): List<String> {

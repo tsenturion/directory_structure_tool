@@ -4,7 +4,7 @@ project(neto_archive C)
 include(FetchContent)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
-set(BUILD_SHARED_LIBS OFF)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
 endif()
@@ -41,12 +41,31 @@ add_library(neto_archive SHARED neto_archive.c)
 target_include_directories(neto_archive PRIVATE "${xz_SOURCE_DIR}/src/liblzma/api")
 target_link_libraries(neto_archive PRIVATE archive_static liblzma)
 target_link_options(neto_archive PRIVATE "-Wl,--wrap=lzma_raw_decoder")
+
+set(BUILD_TESTS OFF)
+set(BUILD_CLI OFF)
+set(USE_HTTPS OFF CACHE STRING "" FORCE)
+set(USE_SSH OFF CACHE STRING "" FORCE)
+set(USE_NTLMCLIENT OFF)
+FetchContent_Declare(git2
+    URL https://codeload.github.com/libgit2/libgit2/tar.gz/refs/tags/v1.9.7
+)
+FetchContent_MakeAvailable(git2)
+
+add_library(neto_git SHARED neto_git.c)
+target_include_directories(neto_git PRIVATE "${git2_SOURCE_DIR}/include")
+target_link_libraries(neto_git PRIVATE libgit2package)
+target_link_options(neto_git PRIVATE "-Wl,--exclude-libs,ALL")
+
 if(ANDROID)
-    target_link_options(neto_archive PRIVATE
-        "-Wl,-z,max-page-size=16384"
-        "-Wl,-z,common-page-size=16384"
-    )
+    foreach(target IN ITEMS neto_archive neto_git)
+        target_link_options(${target} PRIVATE
+            "-Wl,-z,max-page-size=16384"
+            "-Wl,-z,common-page-size=16384"
+        )
+    endforeach()
 else()
     find_package(JNI REQUIRED)
     target_include_directories(neto_archive PRIVATE ${JNI_INCLUDE_DIRS})
+    target_include_directories(neto_git PRIVATE ${JNI_INCLUDE_DIRS})
 endif()

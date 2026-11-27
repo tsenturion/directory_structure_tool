@@ -16,10 +16,10 @@ import java.nio.file.attribute.BasicFileAttributes
 
 /** Использует отдельную папку приложения, доступную для записи только его процессам. */
 class ZipReportWorkspace(directory: Path) {
-    private val directory = directory.toAbsolutePath().normalize()
+    private val workspace = ReportWorkspace(directory, "zip-task-")
 
     /** Удаляет рабочие каталоги, оставленные прерванным процессом. */
-    fun recover(): Int = withLock { removeInterrupted() }
+    fun recover(): Int = workspace.recover()
 
     /** Формирует отчёт по архиву. Входной поток закрывает вызывающая сторона. */
     fun generate(
@@ -35,18 +35,26 @@ class ZipReportWorkspace(directory: Path) {
         checkCancellation: () -> Unit = {},
     ): String {
         val budget = ZipBudget(limits, checkCancellation)
-        return withLock {
-            removeInterrupted()
+        return workspace.run { operation ->
             budget.check()
-            OperationDirectory(Files.createTempDirectory(directory, OPERATION_PREFIX)).use { operation ->
-                generateArchiveReport(source, format, operation.path, budget)
-            }
+            generateArchiveReport(source, format, operation, budget)
         }
+    }
+}
+
+internal class ReportWorkspace(directory: Path, private val prefix: String) {
+    private val directory = directory.toAbsolutePath().normalize()
+
+    fun recover(): Int = withLock { removeInterrupted() }
+
+    fun <T> run(action: (Path) -> T): T = withLock {
+        removeInterrupted()
+        OperationDirectory(Files.createTempDirectory(directory, prefix)).use { action(it.path) }
     }
 
     private fun removeInterrupted(): Int {
         var count = 0
-        Files.newDirectoryStream(directory, "$OPERATION_PREFIX*").use { entries ->
+        Files.newDirectoryStream(directory, "$prefix*").use { entries ->
             for (entry in entries) {
                 if (Files.isDirectory(entry, NOFOLLOW_LINKS)) {
                     removeDirectory(entry)
@@ -59,7 +67,7 @@ class ZipReportWorkspace(directory: Path) {
 
     private fun <T> withLock(action: () -> T): T {
         Files.createDirectories(directory)
-        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw IOException("Недоступен рабочий каталог архивов")
+        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) throw IOException("Недоступен рабочий каталог отчётов")
         FileChannel.open(directory.resolve("workspace.lock"), CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
             val lock = try {
                 channel.tryLock()
@@ -70,8 +78,6 @@ class ZipReportWorkspace(directory: Path) {
         }
     }
 }
-
-private const val OPERATION_PREFIX = "zip-task-"
 
 private class OperationDirectory(val path: Path) : Closeable {
     override fun close() = removeDirectory(path)
