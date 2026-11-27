@@ -32,6 +32,7 @@ python -m pip install -r requirements.txt
 
 - `directory_structure.py` - ручная точка запуска.
 - `directory_structure_tool/` - пакет с логикой утилиты и публичным API.
+- `android/work-report/` — Kotlin-модуль для Neto. `generateSingleFileReport` строит отчёт об одном текстовом файле UTF-8. Тесты модуля запускаются из каталога `android` в Neto командой `./gradlew :work-report:test`.
 - `tests/` - базовые unit-тесты; тест `.7z` выполняется, если установлен `py7zr`.
 
 ## Проверка

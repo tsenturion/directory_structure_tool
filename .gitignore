@@ -9,3 +9,7 @@ __directory_structure_extract_*/
 
 .DS_Store
 Thumbs.db
+AGENTS.md
+.gradle/
+.kotlin/
+build/
