@@ -13,6 +13,7 @@ data class GitSelection(val branch: String? = null, val path: String = "", val f
     }
 }
 
+@ConsistentCopyVisibility
 data class GitRepository internal constructor(
     val provider: GitProvider,
     val cloneUri: URI,

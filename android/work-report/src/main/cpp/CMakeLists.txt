@@ -51,6 +51,7 @@ FetchContent_Declare(git2
     URL https://codeload.github.com/libgit2/libgit2/tar.gz/refs/tags/v1.9.7
 )
 FetchContent_MakeAvailable(git2)
+include(cmake/libgit2-shallow.cmake)
 
 add_library(neto_git SHARED neto_git.c)
 target_include_directories(neto_git PRIVATE "${git2_SOURCE_DIR}/include")

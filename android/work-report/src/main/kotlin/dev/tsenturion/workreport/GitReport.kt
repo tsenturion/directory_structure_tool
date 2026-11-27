@@ -78,15 +78,15 @@ class GitReportWorkspace(directory: Path) {
     private inline fun <T> reportErrors(action: () -> T): T = try {
         action()
     } catch (error: ZipReportException) {
-            val failure = when (error.failure) {
-                ZipReportFailure.DURATION -> GitReportFailure.TIME_LIMIT
-                ZipReportFailure.WORKSPACE_BUSY -> GitReportFailure.BUSY
-                ZipReportFailure.UNSAFE_PATH -> GitReportFailure.UNSAFE_TREE
-                ZipReportFailure.ENTRY_COUNT, ZipReportFailure.EXPANDED_SIZE, ZipReportFailure.ENTRY_STRUCTURE,
-                ZipReportFailure.REPORT_SIZE -> GitReportFailure.SNAPSHOT_LIMIT
-                else -> GitReportFailure.INVALID_REPOSITORY
-            }
-            throw GitReportException(failure, error)
+        val failure = when (error.failure) {
+            ZipReportFailure.DURATION -> GitReportFailure.TIME_LIMIT
+            ZipReportFailure.WORKSPACE_BUSY -> GitReportFailure.BUSY
+            ZipReportFailure.UNSAFE_PATH -> GitReportFailure.UNSAFE_TREE
+            ZipReportFailure.ENTRY_COUNT, ZipReportFailure.EXPANDED_SIZE, ZipReportFailure.ENTRY_STRUCTURE,
+            ZipReportFailure.REPORT_SIZE -> GitReportFailure.SNAPSHOT_LIMIT
+            else -> GitReportFailure.INVALID_REPOSITORY
+        }
+        throw GitReportException(failure, error)
     } catch (error: LinkageError) {
         throw GitReportException(GitReportFailure.UNAVAILABLE, error)
     }
