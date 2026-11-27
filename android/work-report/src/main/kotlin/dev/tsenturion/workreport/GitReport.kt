@@ -8,7 +8,7 @@ import java.nio.file.Path
 
 enum class GitReportFailure {
     INVALID_URL, ACCESS_REQUIRED, NOT_FOUND, NETWORK, CERTIFICATE, DOWNLOAD_LIMIT, SNAPSHOT_LIMIT,
-    TIME_LIMIT, INVALID_REPOSITORY, UNSAFE_TREE, BUSY, UNAVAILABLE,
+    TIME_LIMIT, INVALID_REPOSITORY, UNSAFE_TREE, BUSY, UNAVAILABLE, BRANCH_NOT_FOUND, PATH_NOT_FOUND,
 }
 
 class GitReportException(val failure: GitReportFailure, cause: Throwable? = null) : IOException(cause)
@@ -30,26 +30,54 @@ class GitReportWorkspace(directory: Path) {
         transport: GitHttpsTransport,
         maxDownloadBytes: Long = 16L * 1024 * 1024,
         checkCancellation: () -> Unit = {},
+    ): GitReport = generate(
+        parseGitRepository(url, allowBareEndpoint = true) ?: throw GitReportException(GitReportFailure.INVALID_URL),
+        transport, maxDownloadBytes, checkCancellation = checkCancellation,
+    )
+
+    fun listBranches(
+        repository: GitRepository,
+        transport: GitHttpsTransport,
+        maxDownloadBytes: Long,
+        consumed: (Int) -> Unit,
+        checkCancellation: () -> Unit,
+    ): Set<String> = reportErrors {
+        val budget = ZipBudget(ZipReportLimits(maxDurationMillis = 30_000), checkCancellation)
+        GitExchange(repository.cloneUri, transport, maxDownloadBytes, budget, consumed).useExchange {
+            branches(repository)
+        }
+    }
+
+    fun generate(
+        repository: GitRepository,
+        transport: GitHttpsTransport,
+        maxDownloadBytes: Long = 16L * 1024 * 1024,
+        consumed: (Int) -> Unit = {},
+        checkCancellation: () -> Unit = {},
     ): GitReport {
         require(maxDownloadBytes > 0)
-        val repository = parseRepository(url)
         val budget = ZipBudget(ZipReportLimits(maxDurationMillis = 30_000), checkCancellation)
-        try {
-            return workspace.run { task ->
+        return reportErrors {
+            workspace.run { task ->
                 budget.check()
                 val root = Files.createDirectory(task.resolve("tree"))
                 val database = Files.createDirectory(task.resolve("repository"))
-                val exchange = GitExchange(repository, transport, maxDownloadBytes, budget, ArchiveExtraction(root, budget))
-                val revision = try {
-                    NativeGit.snapshot(database.toString(), repository.toASCIIString(), exchange)
-                } finally {
-                    exchange.close()
+                val exchange = GitExchange(repository.cloneUri, transport, maxDownloadBytes, budget, consumed, ArchiveExtraction(root, budget))
+                val revision = exchange.useExchange {
+                    val selection = repository.candidates.singleOrNull() ?: repository.resolve(branches(repository))
+                    checked(NativeGit.snapshot(
+                        database.toString(), repository.cloneUri.toASCIIString(),
+                        selection.branch?.encodeToByteArray(), selection.path.encodeToByteArray(), selection.file, this,
+                    ))
                 }
-                exchange.failure?.let { throw it }
-                if (revision == null) throw GitReportException(GitReportFailure.INVALID_REPOSITORY)
                 GitReport(revision, generateBoundedDirectoryReport(root, budget))
             }
-        } catch (error: ZipReportException) {
+        }
+    }
+
+    private inline fun <T> reportErrors(action: () -> T): T = try {
+        action()
+    } catch (error: ZipReportException) {
             val failure = when (error.failure) {
                 ZipReportFailure.DURATION -> GitReportFailure.TIME_LIMIT
                 ZipReportFailure.WORKSPACE_BUSY -> GitReportFailure.BUSY
@@ -59,22 +87,8 @@ class GitReportWorkspace(directory: Path) {
                 else -> GitReportFailure.INVALID_REPOSITORY
             }
             throw GitReportException(failure, error)
-        } catch (error: LinkageError) {
-            throw GitReportException(GitReportFailure.UNAVAILABLE, error)
-        }
-    }
-
-    private fun parseRepository(value: String): URI {
-        val url = try {
-            URI(value.trim().trimEnd('/'))
-        } catch (error: java.net.URISyntaxException) {
-            throw GitReportException(GitReportFailure.INVALID_URL, error)
-        }
-        if (!url.scheme.equals("https", ignoreCase = true) || url.host == null || url.rawUserInfo != null ||
-            url.rawQuery != null || url.rawFragment != null || url.rawPath.isNullOrBlank() ||
-            url.rawPath == "/" || url.rawPath != url.normalize().rawPath || url.toASCIIString().length > 2_048
-        ) throw GitReportException(GitReportFailure.INVALID_URL)
-        return url
+    } catch (error: LinkageError) {
+        throw GitReportException(GitReportFailure.UNAVAILABLE, error)
     }
 }
 
@@ -83,7 +97,8 @@ private class GitExchange(
     private val transport: GitHttpsTransport,
     private val maxDownloadBytes: Long,
     private val budget: ZipBudget,
-    private val extraction: ArchiveExtraction,
+    private val consumed: (Int) -> Unit,
+    private val extraction: ArchiveExtraction? = null,
 ) {
     var failure: Exception? = null
         private set
@@ -91,6 +106,14 @@ private class GitExchange(
     private var received = 0L
     private var entries = 0
     private var file: Path? = null
+
+    fun <T> checked(value: T?): T {
+        failure?.let { throw it }
+        return value ?: throw GitReportException(GitReportFailure.INVALID_REPOSITORY)
+    }
+
+    fun branches(repository: GitRepository): Set<String> = checked(NativeGit.branches(repository.cloneUri.toASCIIString(), this))
+        .mapTo(mutableSetOf()) { it.decodeToString() }
 
     fun open(uploadRequest: ByteArray?): Boolean = guard(false) {
         close()
@@ -102,6 +125,7 @@ private class GitExchange(
     fun read(buffer: ByteArray, length: Int): Int = guard(-2) {
         val remaining = maxDownloadBytes - received
         val count = checkNotNull(response).read(buffer, 0, if (remaining < length) remaining.toInt() + 1 else length)
+        if (count > 0) consumed(count)
         if (count > remaining) throw GitReportException(GitReportFailure.DOWNLOAD_LIMIT)
         if (count > 0) received += count
         budget.check()
@@ -129,9 +153,10 @@ private class GitExchange(
         } catch (error: java.nio.charset.CharacterCodingException) {
             throw GitReportException(GitReportFailure.UNSAFE_TREE, error)
         }
-        val target = extraction.preparePath(name, directory = kind == 1) ?: return@guard 0
+        val output = checkNotNull(extraction)
+        val target = output.preparePath(name, directory = kind == 1, ignoreFileNamedLikeDirectory = false) ?: return@guard 0
         if (kind == 2) {
-            extraction.checkFileSize(target, size)
+            output.checkFileSize(target, size)
             file = target
         }
         1
@@ -154,7 +179,7 @@ private class GitExchange(
                 return count
             }
         }
-        extraction.writeFile(checkNotNull(file), size, input)
+        checkNotNull(extraction).writeFile(checkNotNull(file), size, input)
         file = null
         true
     }
@@ -164,6 +189,8 @@ private class GitExchange(
         failure = GitReportException(when (code) {
             1 -> GitReportFailure.SNAPSHOT_LIMIT
             2 -> GitReportFailure.UNSAFE_TREE
+            3 -> GitReportFailure.BRANCH_NOT_FOUND
+            4 -> GitReportFailure.PATH_NOT_FOUND
             else -> GitReportFailure.INVALID_REPOSITORY
         })
     }
@@ -180,11 +207,21 @@ private class GitExchange(
     }
 }
 
+private inline fun <T> GitExchange.useExchange(action: GitExchange.() -> T): T {
+    val result = try {
+        action()
+    } finally {
+        close()
+    }
+    return checked(result)
+}
+
 private object NativeGit {
     init {
         System.loadLibrary("neto_git")
     }
 
-    external fun snapshot(directory: String, address: String, exchange: GitExchange): String?
+    external fun branches(address: String, exchange: GitExchange): Array<ByteArray>?
+    external fun snapshot(directory: String, address: String, branch: ByteArray?, path: ByteArray, file: Boolean, exchange: GitExchange): String?
     external fun readBlob(handle: Long, position: Long, buffer: ByteArray, offset: Int, count: Int)
 }

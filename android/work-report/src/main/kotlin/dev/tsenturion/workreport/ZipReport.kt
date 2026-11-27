@@ -136,11 +136,13 @@ private fun extractZip(archivePath: Path, extraction: ArchiveExtraction, budget:
 internal class ArchiveExtraction(private val root: Path, private val budget: ZipBudget) {
     private val outputEntries = mutableSetOf<Path>()
 
-    fun preparePath(name: String, directory: Boolean): Path? {
+    fun preparePath(name: String, directory: Boolean, ignoreFileNamedLikeDirectory: Boolean = true): Path? {
         if (name.length > MAX_NAME_LENGTH) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
         val parts = normalizedParts(name)
         if (parts.size > MAX_ENTRY_DEPTH) throw ZipReportException(ZipReportFailure.ENTRY_STRUCTURE)
-        if (parts.isEmpty() || parts.any { it.foldReportName() in ignoredDirs }) return null
+        if (parts.isEmpty()) return null
+        val directories = if (directory || ignoreFileNamedLikeDirectory) parts else parts.dropLast(1)
+        if (directories.any { it.foldReportName() in ignoredDirs }) return null
         val path = try {
             parts.fold(root, Path::resolve).normalize()
         } catch (error: InvalidPathException) {
