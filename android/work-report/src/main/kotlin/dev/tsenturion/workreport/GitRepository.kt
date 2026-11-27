@@ -39,7 +39,8 @@ internal fun parseGitRepository(address: String, allowBareEndpoint: Boolean): Gi
     } catch (_: java.net.URISyntaxException) {
         return null
     }
-    val host = uri.host?.lowercase()?.removePrefix("www.") ?: return null
+    val inputHost = uri.host?.lowercase() ?: return null
+    val host = inputHost.removePrefix("www.")
     if (!uri.scheme.equals("https", ignoreCase = true) ||
         (uri.rawUserInfo != null && !(host == "git.sourcecraft.dev" && uri.rawUserInfo == "git"))
     ) return null
@@ -90,7 +91,11 @@ internal fun parseGitRepository(address: String, allowBareEndpoint: Boolean): Gi
         else -> return null
     }
     if (candidates.isEmpty()) return null
-    val cloneHost = if (provider == GitProvider.SOURCECRAFT) "git.sourcecraft.dev" else host
+    val cloneHost = when (provider) {
+        GitProvider.SOURCECRAFT -> "git.sourcecraft.dev"
+        GitProvider.GIT -> inputHost
+        else -> host
+    }
     val clonePath = "/" + if (provider == GitProvider.GIT) repository.joinToString("/")
         else repository.dropLast(1).plus("$name.git").joinToString("/")
     val clone = URI("https", null, cloneHost, uri.port, clonePath, null, null)
