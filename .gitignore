@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.venv/
 
 directory_structure.txt
 .directory_structure_state.json
@@ -10,6 +11,7 @@ __directory_structure_extract_*/
 .DS_Store
 Thumbs.db
 AGENTS.md
+uv.lock
 .gradle/
 .kotlin/
 build/

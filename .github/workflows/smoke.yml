@@ -1,0 +1,39 @@
+name: Быстрая проверка Python
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Python 3.13 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: Получить исходники
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Настроить Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Установить зависимости
+        run: python -m pip install -r requirements.txt
+      - name: Проверить отчёты и работу на разных платформах
+        run: >-
+          python -m unittest -v
+          tests.test_core.ReportTests.test_generate_report_text_supports_single_file
+          tests.test_core.ReportTests.test_generate_report_text_supports_zip_archive
+          tests.test_core.ReportTests.test_generate_report_text_supports_7z_archive
+          tests.test_core.ReportTests.test_save_directory_structure_respects_gitignore
+          tests.test_platform_support
+          tests.test_subprocess_utils
