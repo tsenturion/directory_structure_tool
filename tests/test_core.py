@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from directory_structure_tool import copy_text_to_clipboard, generate_report_text
 from directory_structure_tool.archives import extract_zip_to_dir, normalize_archive_member_parts
-from directory_structure_tool.cli import write_report
+from directory_structure_tool.cli import resolve_start_path, write_report
 from directory_structure_tool.paths import is_subpath, sanitize_text_for_report
 from directory_structure_tool.repositories import (
     clone_repository,
@@ -19,6 +19,7 @@ from directory_structure_tool.repositories import (
     write_git_blob_to_worktree,
 )
 from directory_structure_tool.report import save_directory_structure
+from directory_structure_tool.state import archive_cache_key, get_archive_signature, load_state, save_state
 
 
 class PathTests(unittest.TestCase):
@@ -76,6 +77,76 @@ class ArchivePathTests(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(target_dir, "project", ".venv")))
             with open(os.path.join(target_dir, "project", "src", "main.py"), encoding="utf-8") as file:
                 self.assertEqual(file.read(), "print('ok')\n")
+
+
+class ArchiveResolutionTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("sys.stdout", new_callable=io.StringIO))
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.root = temp_dir.name
+
+    def make_zip(self, name, files):
+        path = os.path.join(self.root, name)
+        with zipfile.ZipFile(path, "w") as archive:
+            for entry, content in files.items():
+                archive.writestr(entry, content)
+        return path
+
+    def test_latest_archive_with_same_root_has_its_own_report_and_folder(self):
+        state = {}
+        first = self.make_zip("first.zip", {"project/main.py": "old_code", "project/old.py": "old_only"})
+        first_dir = resolve_start_path(first, None, state)
+        second = self.make_zip("second.zip", {"project/main.py": "new_code"})
+        second_dir = resolve_start_path("", second, state)
+
+        report = generate_report_text(second_dir)
+        self.assertIn("new_code", report)
+        self.assertNotIn("old_code", report)
+        self.assertNotIn("old.py", report)
+        self.assertEqual(os.listdir(second_dir), ["main.py"])
+        self.assertNotEqual(first_dir, second_dir)
+        self.assertIn("old_code", generate_report_text(first_dir))
+
+        state_path = os.path.join(self.root, "state.json")
+        save_state(state, state_path)
+        restored = load_state(state_path)
+        self.assertEqual(resolve_start_path(first, None, restored), first_dir)
+        self.assertEqual(resolve_start_path("", second, restored), second_dir)
+
+    def test_old_association_based_on_folder_name_is_not_trusted(self):
+        archive = self.make_zip("new.zip", {"project/main.py": "new_code"})
+        existing = os.path.join(self.root, "project")
+        os.mkdir(existing)
+        info = dict(get_archive_signature(archive), result_dir=existing)
+        state = {"archives": {archive_cache_key(archive): info}}
+
+        result = resolve_start_path(archive, None, state)
+
+        self.assertNotEqual(result, existing)
+        self.assertIn("new_code", generate_report_text(result))
+        self.assertEqual(os.listdir(existing), [])
+
+    def test_replaced_flat_archive_does_not_inherit_removed_files(self):
+        state = {}
+        path = self.make_zip("work.zip", {"old.py": "old_code"})
+        old_dir = resolve_start_path(path, None, state)
+        self.make_zip("work.zip", {"main.py": "replacement_code"})
+        new_dir = resolve_start_path(path, None, state)
+
+        self.assertEqual(os.listdir(new_dir), ["main.py"])
+        self.assertEqual(os.listdir(old_dir), ["old.py"])
+
+    def test_reused_folder_name_does_not_revive_another_archives_result(self):
+        state = {}
+        first = self.make_zip("first.zip", {"project/main.py": "old_code"})
+        second = self.make_zip("second.zip", {"project/main.py": "new_code"})
+        first_dir = resolve_start_path(first, None, state)
+        os.rename(first_dir, os.path.join(self.root, "moved"))
+        second_dir = resolve_start_path(second, None, state)
+
+        self.assertIn("old_code", generate_report_text(resolve_start_path(first, None, state)))
+        self.assertIn("new_code", generate_report_text(second_dir))
 
 
 class ReportTests(unittest.TestCase):

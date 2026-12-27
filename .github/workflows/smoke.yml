@@ -31,6 +31,7 @@ jobs:
       - name: Проверить отчёты и работу на разных платформах
         run: >-
           python -m unittest -v
+          tests.test_core.ArchiveResolutionTests
           tests.test_core.ReportTests.test_generate_report_text_supports_single_file
           tests.test_core.ReportTests.test_generate_report_text_supports_zip_archive
           tests.test_core.ReportTests.test_generate_report_text_supports_7z_archive

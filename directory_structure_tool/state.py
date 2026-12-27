@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import sys
 
 from .config import STATE_FILE
@@ -42,26 +43,36 @@ def get_archive_signature(archive_path):
     }
 
 
-def get_cached_archive_result(state, archive_path):
-    """Возвращает прошлую распакованную папку, если архив не менялся."""
-    try:
-        signature = get_archive_signature(archive_path)
-    except OSError:
+def _result_directory_id(path):
+    """Отличает папку распаковки от новой папки по тому же пути."""
+    info = os.stat(path)
+    if not stat.S_ISDIR(info.st_mode):
         return None
+    return [info.st_dev, info.st_ino, getattr(info, "st_birthtime_ns", info.st_ctime_ns)]
 
+
+def get_cached_archive_result(state, archive_path):
+    """Повторно использует только подтверждённую распаковку неизменённого архива."""
     archive_info = state.get("archives", {}).get(archive_cache_key(archive_path))
     if not isinstance(archive_info, dict):
         return None
 
     result_dir = archive_info.get("result_dir")
-    if (
-        archive_info.get("size") == signature["size"]
-        and archive_info.get("mtime_ns") == signature["mtime_ns"]
-        and result_dir
-        and os.path.isdir(result_dir)
-    ):
-        return result_dir
+    # Старые записи могли привязать чужую папку по одному лишь совпадению имени.
+    result_id = archive_info.get("result_dir_id")
+    if not result_dir or not result_id:
+        return None
 
+    try:
+        signature = get_archive_signature(archive_path)
+        if (
+            archive_info.get("size") == signature["size"]
+            and archive_info.get("mtime_ns") == signature["mtime_ns"]
+            and result_id == _result_directory_id(result_dir)
+        ):
+            return result_dir
+    except OSError:
+        return None
     return None
 
 
@@ -69,6 +80,7 @@ def remember_archive_result(state, archive_path, result_dir):
     """Запоминает, куда был распакован конкретный архив."""
     signature = get_archive_signature(archive_path)
     signature["result_dir"] = os.path.abspath(result_dir)
+    signature["result_dir_id"] = _result_directory_id(result_dir)
     state.setdefault("archives", {})[archive_cache_key(archive_path)] = signature
     state["last_archive_path"] = signature["path"]
     state["last_archive_result_dir"] = signature["result_dir"]

@@ -1,5 +1,6 @@
 import os
 import shutil
+import tempfile
 import time
 import zipfile
 from datetime import datetime
@@ -38,40 +39,15 @@ def find_latest_archive(downloads_dir=DOWNLOADS_DIR):
 def make_unique_directory_path(base_dir, preferred_name):
     """Подбирает имя папки без конфликта с существующим файлом или папкой."""
     candidate = os.path.join(base_dir, preferred_name)
-    if not os.path.exists(candidate):
+    if not os.path.lexists(candidate):
         return candidate
 
     for index in range(1, 1000):
         candidate = os.path.join(base_dir, f"{preferred_name}_{index}")
-        if not os.path.exists(candidate):
+        if not os.path.lexists(candidate):
             return candidate
 
     raise RuntimeError(f"Не удалось подобрать свободное имя папки для: {preferred_name}")
-
-
-def make_unique_file_path(base_dir, preferred_name):
-    """Подбирает имя файла без конфликта, сохраняя расширение."""
-    name, ext = os.path.splitext(preferred_name)
-    candidate = os.path.join(base_dir, preferred_name)
-    if not os.path.exists(candidate):
-        return candidate
-
-    for index in range(1, 1000):
-        candidate = os.path.join(base_dir, f"{name}_{index}{ext}")
-        if not os.path.exists(candidate):
-            return candidate
-
-    raise RuntimeError(f"Не удалось подобрать свободное имя файла для: {preferred_name}")
-
-
-def ensure_directory_target(path):
-    """Создает папку назначения; если на ее месте файл, выбирает свободное имя."""
-    if os.path.isdir(path):
-        return path
-    if os.path.exists(path):
-        path = make_unique_directory_path(os.path.dirname(path), os.path.basename(path))
-    os.makedirs(path, exist_ok=True)
-    return path
 
 
 def normalize_archive_member_parts(name):
@@ -135,36 +111,12 @@ def extract_archive_to_dir(archive_path, target_dir):
         raise RuntimeError(f"Неподдерживаемый тип архива: {archive_ext}")
 
 
-def list_zip_member_parts(archive_path):
-    """Возвращает безопасные пути zip-элементов и признак папки."""
-    members = []
-    with zipfile.ZipFile(archive_path) as archive:
-        for member in archive.infolist():
-            parts = normalize_archive_member_parts(member.filename)
-            if parts and not archive_path_is_ignored(parts):
-                members.append((parts, member.is_dir()))
-    return members
-
-
 def require_py7zr():
     try:
         import py7zr
     except ImportError as e:
         raise RuntimeError("Для .7z нужен пакет py7zr.") from e
     return py7zr
-
-
-def list_7z_member_parts(archive_path):
-    """Возвращает безопасные пути 7z-элементов."""
-    py7zr = require_py7zr()
-    members = []
-    with py7zr.SevenZipFile(archive_path, mode="r") as archive:
-        for member in archive.list():
-            filename = getattr(member, "filename", "")
-            parts = normalize_archive_member_parts(filename)
-            if parts and not archive_path_is_ignored(parts):
-                members.append((parts, bool(getattr(member, "is_directory", False))))
-    return members
 
 
 def extract_7z_to_dir(archive_path, target_dir):
@@ -308,101 +260,6 @@ def extract_rar_to_dir(archive_path, target_dir):
         raise RuntimeError(f"Ошибка распаковки rar: {output or f'код {result.returncode}'}")
 
 
-def list_rar_member_parts(archive_path):
-    """Возвращает безопасные пути rar-элементов через UnRAR."""
-    extractor = find_rar_extractor()
-    if not extractor:
-        return []
-    if os.path.basename(extractor).casefold() == "winrar.exe":
-        return []
-
-    result = run_hidden(
-        [extractor, "lb", archive_path],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=60
-    )
-    if result.returncode != 0:
-        return []
-
-    members = []
-    for line in result.stdout.splitlines():
-        parts = normalize_archive_member_parts(line)
-        if parts and not archive_path_is_ignored(parts):
-            members.append((parts, False))
-    return members
-
-
-def list_archive_member_parts(archive_path):
-    """Возвращает безопасные пути элементов архива."""
-    _, ext = os.path.splitext(archive_path)
-    ext = ext.casefold()
-    if ext == ".zip":
-        return list_zip_member_parts(archive_path)
-    if ext == ".rar":
-        return list_rar_member_parts(archive_path)
-    if ext == ".7z":
-        return list_7z_member_parts(archive_path)
-    return []
-
-
-def get_existing_archive_result_dir(archive_path):
-    """Находит уже существующую папку, в которую должен распаковаться архив."""
-    archive_path = os.path.abspath(archive_path)
-    downloads_dir = os.path.dirname(archive_path)
-    archive_stem = os.path.splitext(os.path.basename(archive_path))[0]
-
-    try:
-        members = list_archive_member_parts(archive_path)
-    except (OSError, zipfile.BadZipFile):
-        members = []
-
-    top_names = {parts[0] for parts, _ in members if parts}
-    if len(top_names) == 1:
-        top_name = next(iter(top_names))
-        has_root_dir = any(len(parts) > 1 or is_dir for parts, is_dir in members)
-        candidate = os.path.join(downloads_dir, top_name if has_root_dir else archive_stem)
-    else:
-        candidate = os.path.join(downloads_dir, archive_stem)
-
-    if os.path.isdir(candidate):
-        return candidate
-    return None
-
-
-def merge_directory_contents(source_dir, target_dir):
-    """Переносит содержимое source_dir в target_dir, сливая существующие папки."""
-    os.makedirs(target_dir, exist_ok=True)
-
-    for entry in os.listdir(source_dir):
-        source_path = os.path.join(source_dir, entry)
-        target_path = os.path.join(target_dir, entry)
-
-        if os.path.isdir(source_path):
-            if os.path.isdir(target_path):
-                merge_directory_contents(source_path, target_path)
-                os.rmdir(source_path)
-            else:
-                if os.path.exists(target_path):
-                    target_path = make_unique_directory_path(target_dir, entry)
-                shutil.move(source_path, target_path)
-            continue
-
-        if os.path.isdir(target_path):
-            target_path = make_unique_file_path(target_dir, entry)
-            shutil.move(source_path, target_path)
-        elif os.path.exists(target_path):
-            try:
-                os.replace(source_path, target_path)
-            except PermissionError:
-                target_path = make_unique_file_path(target_dir, entry)
-                shutil.move(source_path, target_path)
-        else:
-            shutil.move(source_path, target_path)
-
-
 def extract_archive_to_report_folder(archive_path):
     """Распаковывает архив так, чтобы итоговая папка не имела лишнего вложенного уровня."""
     archive_path = os.path.abspath(archive_path)
@@ -414,26 +271,23 @@ def extract_archive_to_report_folder(archive_path):
     if archive_ext not in ARCHIVE_EXTENSIONS:
         raise RuntimeError(f"Неподдерживаемый тип архива: {archive_ext}")
 
-    staging_dir = make_unique_directory_path(
-        downloads_dir,
-        f"__directory_structure_extract_{archive_stem}"
-    )
-    os.makedirs(staging_dir, exist_ok=False)
-
+    staging_dir = tempfile.mkdtemp(prefix="__directory_structure_extract_", dir=downloads_dir)
     try:
         extract_archive_to_dir(archive_path, staging_dir)
 
         top_entries = os.listdir(staging_dir)
         if len(top_entries) == 1 and os.path.isdir(os.path.join(staging_dir, top_entries[0])):
-            root_dir_name = top_entries[0]
-            source_dir = os.path.join(staging_dir, root_dir_name)
-            result_dir = ensure_directory_target(os.path.join(downloads_dir, root_dir_name))
-            print(f"В архиве найдена корневая папка: {root_dir_name}")
-            merge_directory_contents(source_dir, result_dir)
+            result_name = top_entries[0]
+            source_dir = os.path.join(staging_dir, result_name)
+            print(f"В архиве найдена корневая папка: {result_name}")
         else:
-            result_dir = ensure_directory_target(os.path.join(downloads_dir, archive_stem))
-            merge_directory_contents(staging_dir, result_dir)
+            result_name = archive_stem
+            source_dir = staging_dir
 
+        result_dir = make_unique_directory_path(downloads_dir, result_name)
+        if os.path.basename(result_dir) != result_name:
+            print(f"Имя «{result_name}» уже занято, распаковываю в отдельную папку.")
+        os.rename(source_dir, result_dir)
         return result_dir
     finally:
         if os.path.isdir(staging_dir) and is_subpath(staging_dir, downloads_dir):
@@ -446,12 +300,6 @@ def resolve_archive_path(archive_path, state):
     if cached_dir:
         print(f"Архив уже распаковывался, использую папку: {cached_dir}")
         return cached_dir
-
-    existing_dir = get_existing_archive_result_dir(archive_path)
-    if existing_dir:
-        remember_archive_result(state, archive_path, existing_dir)
-        print(f"Архив уже распакован, использую папку: {existing_dir}")
-        return existing_dir
 
     print(f"Распаковываю архив: {os.path.basename(archive_path)}")
     result_dir = extract_archive_to_report_folder(archive_path)
